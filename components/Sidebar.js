@@ -34,6 +34,7 @@ const NAV_ITEMS = [
   { href: "/followups", label: "Follow-ups", Icon: BellIcon },
   { href: "/chats", label: "Chats", Icon: ChatIcon, superAdminVisible: true, group: "monitor" },
   { href: "/reports", label: "Reports", Icon: ReportIcon, superAdminVisible: true, group: "monitor" },
+  { href: "/ad-quality", label: "Ad quality", Icon: MetaIcon, adminOnly: true, superAdminVisible: true, group: "monitor" },
   { href: "/agents", label: "Agents", Icon: AgentIcon, adminOnly: true, superAdminVisible: true, group: "monitor" },
   { href: "/campaigns", label: "Campaigns", Icon: MegaphoneIcon, adminOnly: true, superAdminVisible: true, group: "monitor" },
 

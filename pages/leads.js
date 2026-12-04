@@ -26,7 +26,7 @@ export async function getServerSideProps(context) {
   // driven view of this same page (see CompanySwitcher) and can work the
   // chosen company's leads exactly as its admin would.
   if (session.role === "super_admin") {
-    return { props: { username: session.username, role: "super_admin", initialHot: false, initialSearch: context.query.q || "", initialOpenLeadId: context.query.open || null } };
+    return { props: { username: session.username, role: "super_admin", initialHot: false, initialUntouched: context.query.untouched === "true", initialSearch: context.query.q || "", initialOpenLeadId: context.query.open || null } };
   }
   const branding = await getCompanyBranding(session.companyId);
   return {
@@ -34,6 +34,7 @@ export async function getServerSideProps(context) {
       username: session.username,
       role: session.role || "admin",
       initialHot: context.query.hot === "true",
+      initialUntouched: context.query.untouched === "true",
       initialSearch: context.query.q || "",
       // set by the top bar search: open this lead's details once it's in the list
       initialOpenLeadId: context.query.open || null,
@@ -66,7 +67,7 @@ function resolveExportRange(preset, custom) {
   return { from: toISODate(from), to: toISODate(to) };
 }
 
-export default function LeadsPage({ username, role, initialHot, initialSearch, initialOpenLeadId, companyName, companyLogoUrl, companyBrandColor }) {
+export default function LeadsPage({ username, role, initialHot, initialUntouched, initialSearch, initialOpenLeadId, companyName, companyLogoUrl, companyBrandColor }) {
   const toast = useToast();
   const isSuperAdminView = role === "super_admin";
   const [viewCompanyId, setViewCompanyId] = useState("");
@@ -89,6 +90,7 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
   const [followUpFilter, setFollowUpFilter] = useState("");
   const [followUpTabs, setFollowUpTabs] = useState({ overdue: 0, today: 0, upcoming: 0, completed: 0 });
   const [hotOnly, setHotOnly] = useState(!!initialHot);
+  const [untouchedOnly, setUntouchedOnly] = useState(!!initialUntouched);
   const [sortBy, setSortBy] = useState("sheetCreatedAt");
   const [sortDir, setSortDir] = useState("desc");
   const [models, setModels] = useState([]);
@@ -145,6 +147,7 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
         bucket: filters.bucketFilter || "",
         followUpFilter: filters.followUpFilter || "",
         hot: filters.hotOnly ? "true" : "",
+        untouched: filters.untouchedOnly ? "true" : "",
         from: from || "",
         to: to || "",
         sortBy: filters.sortBy || "updatedAt",
@@ -201,6 +204,7 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
     bucketFilter,
     followUpFilter,
     hotOnly,
+    untouchedOnly,
     sortBy,
     sortDir,
     page,
@@ -214,14 +218,14 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
     const timeout = setTimeout(() => fetchLeads(filters), 250);
     return () => clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, model, status, agentFilter, locationFilter, sourceFilter, channelFilter, campaignFilter, platformFilter, formFilter, adFilter, bucketFilter, followUpFilter, hotOnly, sortBy, sortDir, page, pageSize, exportPreset, customRange, viewCompanyId, fetchLeads]);
+  }, [search, model, status, agentFilter, locationFilter, sourceFilter, channelFilter, campaignFilter, platformFilter, formFilter, adFilter, bucketFilter, followUpFilter, hotOnly, untouchedOnly, sortBy, sortDir, page, pageSize, exportPreset, customRange, viewCompanyId, fetchLeads]);
 
   useEffect(() => {
     // skipped while the tab is in the background — nobody's looking at it
     const interval = setInterval(() => !document.hidden && fetchLeads(filters), POLL_INTERVAL_MS);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, model, status, agentFilter, locationFilter, sourceFilter, channelFilter, campaignFilter, platformFilter, formFilter, adFilter, bucketFilter, followUpFilter, hotOnly, sortBy, sortDir, page, pageSize, exportPreset, customRange, viewCompanyId, fetchLeads]);
+  }, [search, model, status, agentFilter, locationFilter, sourceFilter, channelFilter, campaignFilter, platformFilter, formFilter, adFilter, bucketFilter, followUpFilter, hotOnly, untouchedOnly, sortBy, sortDir, page, pageSize, exportPreset, customRange, viewCompanyId, fetchLeads]);
 
   // Board view: one status column's leads across the whole result set (the
   // table's filters, any page), so columns show real totals, not just the
@@ -262,6 +266,11 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
 
   function handleHotOnlyChange(value) {
     setHotOnly(value);
+    setPage(1);
+  }
+
+  function handleUntouchedOnlyChange(value) {
+    setUntouchedOnly(value);
     setPage(1);
   }
 
@@ -340,6 +349,7 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
       bucket: bucketFilter,
       followUpFilter,
       hot: hotOnly ? "true" : "",
+      untouched: untouchedOnly ? "true" : "",
       from: from || "",
       to: to || "",
       idsOnly: "1",
@@ -448,6 +458,7 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
         bucket: bucketFilter,
         followUpFilter,
         hot: hotOnly ? "true" : "",
+        untouched: untouchedOnly ? "true" : "",
         from,
         to,
       };
@@ -531,6 +542,8 @@ export default function LeadsPage({ username, role, initialHot, initialSearch, i
         onSelectAllMatching={isSuperAdminView || role === "admin" ? fetchAllMatchingIds : undefined}
         hotOnly={hotOnly}
         onHotOnlyChange={handleHotOnlyChange}
+        untouchedOnly={untouchedOnly}
+        onUntouchedOnlyChange={handleUntouchedOnlyChange}
         sortBy={sortBy}
         sortDir={sortDir}
         onSortChange={handleSortChange}

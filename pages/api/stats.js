@@ -6,6 +6,7 @@ const Agent = require("../../models/Agent");
 const { requireCompanyMemberOrSuperAdminView } = require("../../lib/auth");
 const { pickField, FIELD_MATCHERS, isUrgentTimeline, normalizeShowroom, effectiveStatuses } = require("../../lib/leadFields");
 const { withCache } = require("../../lib/serverCache");
+const { untouchedFilter, UNTOUCHED_ALERT_MS } = require("../../lib/untouched");
 
 // Keep in sync with models/Lead.js's BUCKETS.
 const BUCKETS = ["unassigned", "qualified", "retail", "lost"];
@@ -309,11 +310,19 @@ async function computeStats(req) {
   }
 
   const historyKey = `stats-history:${req.session.companyId}:${req.session.role}:${req.session.agentId || ""}`;
-  const [monthly, weekLeads] = await Promise.all([withCache(historyKey, HISTORY_CACHE_MS, () => monthlyHistory(baseFilter)), newThisWeek(baseFilter)]);
+  const [monthly, weekLeads, untouched, untouchedWaiting] = await Promise.all([
+    withCache(historyKey, HISTORY_CACHE_MS, () => monthlyHistory(baseFilter)),
+    newThisWeek(baseFilter),
+    // leads nobody has called or noted yet (all time), and those waiting 2h+
+    Lead.countDocuments({ ...baseFilter, ...untouchedFilter() }),
+    Lead.countDocuments({ ...baseFilter, ...untouchedFilter(), sheetCreatedAt: { $lt: new Date(Date.now() - UNTOUCHED_ALERT_MS) } }),
+  ]);
 
   return {
     agentBoard,
     monthly,
+    untouched,
+    untouchedWaiting,
     qsl: monthly.slice(-QSL_MONTHS),
     newThisWeek: weekLeads,
     lostBySource: toSortedArray(lostSourceCounts),

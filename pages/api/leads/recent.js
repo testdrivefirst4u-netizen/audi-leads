@@ -1,6 +1,7 @@
 const connectDB = require("../../../lib/db");
 const Lead = require("../../../models/Lead");
 const { requireCompanyMember } = require("../../../lib/auth");
+const { untouchedFilter, UNTOUCHED_ALERT_MS } = require("../../../lib/untouched");
 
 // Powers the notification bell: the N most recently-active leads (either
 // brand new, or bumped by a repeat enquiry — see lib/syncService.js),
@@ -19,7 +20,11 @@ async function handler(req, res) {
     .limit(20)
     .lean();
 
+  // new leads nobody has called or noted for 2h+ (this agent's own, for an agent)
+  const waiting = await Lead.countDocuments({ ...filter, ...untouchedFilter(), sheetCreatedAt: { $lt: new Date(Date.now() - UNTOUCHED_ALERT_MS) } });
+
   res.status(200).json({
+    waiting,
     leads: leads.map((l) => ({
       ...l,
       activityAt: l.lastEnquiryAt || l.createdAt,

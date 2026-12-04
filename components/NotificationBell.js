@@ -28,6 +28,7 @@ function timeAgo(date) {
 export default function NotificationBell() {
   const router = useRouter();
   const [recentLeads, setRecentLeads] = useState([]);
+  const [waiting, setWaiting] = useState(0); // untouched for 2h+
   const [lastSeenAt, setLastSeenAt] = useState(null);
   const [open, setOpen] = useState(false);
   const [displayedLeads, setDisplayedLeads] = useState([]);
@@ -50,6 +51,7 @@ export default function NotificationBell() {
       const data = await res.json();
       const leads = data.leads || [];
       setRecentLeads(leads);
+      setWaiting(data.waiting || 0);
 
       const freshLeads = leads.filter((l) => new Date(l.activityAt) > lastSeenAt);
 
@@ -120,6 +122,7 @@ export default function NotificationBell() {
         aria-label="Notifications"
       >
         <BellIcon />
+        {newCount === 0 && waiting > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-danger" aria-label={`${waiting} leads waiting`} />}
         {newCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center leading-none">
             {newCount > 9 ? "9+" : newCount}
@@ -132,6 +135,21 @@ export default function NotificationBell() {
           <div className="px-4 py-3 text-[13px] font-bold text-ink border-b border-border">
             New leads &amp; repeat enquiries
           </div>
+          {waiting > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                router.push("/leads?untouched=true");
+              }}
+              className="w-full flex items-center gap-2 px-4 py-2.5 border-0 border-b border-border bg-danger/5 text-left text-[12.5px] text-danger font-semibold cursor-pointer hover:bg-danger/10"
+            >
+              <span className="flex-1">
+                {waiting} lead{waiting === 1 ? "" : "s"} waiting 2h+ for a first call
+              </span>
+              <span aria-hidden>→</span>
+            </button>
+          )}
           {reminderPermission && (
             <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border bg-bg text-[12px] text-muted">
               <span className="flex-1">Daily follow-up reminder on this computer</span>

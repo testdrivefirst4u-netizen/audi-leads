@@ -176,11 +176,12 @@ export default function LeadDetailModal({
       const res = await apiFetch(leadUrl("/calls"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: note ? `${outcome} — ${note}` : outcome }),
+        body: JSON.stringify({ note: note ? `${outcome} — ${note}` : outcome, outcome }),
       });
       if (!res.ok) throw new Error((await res.json()).error || "Failed to log call");
       const data = await res.json();
       latestLead = data.lead;
+      const movedTo = data.statusChangedTo;
       followUpsCleared += data.followUpsCleared || 0;
       if (followDate) {
         const fres = await apiFetch(leadUrl("/followups"), {
@@ -193,7 +194,7 @@ export default function LeadDetailModal({
       }
       setCallPrompt(false);
       onUpdated(latestLead);
-      toast(`Call logged: ${outcome}${followDate ? " · follow-up set" : ""}${clearedSuffix(followUpsCleared)}`);
+      toast(`Call logged: ${outcome}${movedTo ? ` · moved to ${movedTo}` : ""}${followDate ? " · follow-up set" : ""}${clearedSuffix(followUpsCleared)}`);
       announceFollowUpsCleared(followUpsCleared);
     } catch (err) {
       toast(err.message, { type: "err" });

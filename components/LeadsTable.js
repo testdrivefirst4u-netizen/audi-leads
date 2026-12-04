@@ -91,9 +91,21 @@ export function SourceCell({ lead }) {
 }
 
 const NEW_LEAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Matches lib/untouched.js UNTOUCHED_ALERT_MS: an untouched lead older than this is flagged.
+const WAITING_ALERT_MS = 2 * 60 * 60 * 1000;
+
+function waitingFor(ms) {
+  const h = Math.floor(ms / 3600000);
+  if (h < 1) return `${Math.max(1, Math.floor(ms / 60000))}m`;
+  if (h < 48) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
 
 function NameCell({ lead }) {
   const isNew = lead.sheetCreatedAt && Date.now() - new Date(lead.sheetCreatedAt).getTime() < NEW_LEAD_WINDOW_MS;
+  // untouched: still New, never called or noted — show how long it has waited
+  const untouched = (lead.status || "New") === "New" && !(lead.calls || []).length && !(lead.remarks || []).length;
+  const waited = untouched && lead.sheetCreatedAt ? Date.now() - new Date(lead.sheetCreatedAt).getTime() : 0;
   return (
     <div className="lead-name-cell">
       <div className="avatar-sm" style={{ background: avatarColor(lead.name) }}>
@@ -101,6 +113,14 @@ function NameCell({ lead }) {
       </div>
       <span>{lead.name || "-"}</span>
       {isNew && <span className="pill pill-new">New</span>}
+      {waited > 0 && (
+        <span
+          className={`pill text-[10.5px] ${waited > WAITING_ALERT_MS ? "bg-danger/10 text-danger" : "bg-[#eda100]/15 text-[#a16b00]"}`}
+          title="Not called or noted yet"
+        >
+          waiting {waitingFor(waited)}
+        </span>
+      )}
     </div>
   );
 }
@@ -256,6 +276,8 @@ export default function LeadsTable({
   onReassign,
   hotOnly,
   onHotOnlyChange,
+  untouchedOnly,
+  onUntouchedOnlyChange,
   sortBy,
   sortDir,
   onSortChange,
@@ -668,6 +690,17 @@ export default function LeadsTable({
           <FireIcon /> Hot Leads
         </button>
 
+        {onUntouchedOnlyChange && (
+          <button
+            className={`btn-sm ${untouchedOnly ? "border-danger text-danger bg-danger/5" : ""}`}
+            onClick={() => onUntouchedOnlyChange(!untouchedOnly)}
+            title="New leads nobody has called or noted yet"
+            aria-pressed={!!untouchedOnly}
+          >
+            Untouched
+          </button>
+        )}
+
         <button className="btn-sm btn-export" onClick={onExport} disabled={exporting}>
           {exporting ? "Exporting..." : "Export to Excel"}
         </button>
@@ -679,7 +712,7 @@ export default function LeadsTable({
         </div>
       ) : leads.length === 0 ? (
         <div className="empty-state">
-          {hotOnly ? "No hot leads right now." : "No leads yet. Configure your Google Sheet in Settings."}
+          {hotOnly ? "No hot leads right now." : untouchedOnly ? "Every lead has been called or noted. Nice work." : "No leads yet. Configure your Google Sheet in Settings."}
         </div>
       ) : (
         <>
