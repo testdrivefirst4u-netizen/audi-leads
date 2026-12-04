@@ -23,7 +23,7 @@ async function handler(req, res) {
   const cacheKey = `followup-tabs:${req.session.companyId}|badge|${req.session.role}|${req.session.agentId || ""}`;
   const counts = await withCache(cacheKey, CACHE_MS, async () => {
     const candidates = await Lead.find({ ...filter, "followUps.0": { $exists: true } })
-      .select("followUps")
+      .select("followUps status bucket")
       .lean();
     let overdue = 0;
     let today = 0;

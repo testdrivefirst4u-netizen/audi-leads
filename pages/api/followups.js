@@ -23,6 +23,8 @@ async function handler(req, res) {
     },
     { $unwind: "$followUps" },
     ...(Object.keys(match).length ? [{ $match: match }] : []),
+    // lost leads aren't chased: drop their pending follow-ups (lib/leadFields.js isLostLead)
+    { $match: { $or: [{ "followUps.completed": true }, { status: { $ne: "Lost" }, bucket: { $ne: "lost" } }] } },
     {
       $project: {
         _id: 0,
