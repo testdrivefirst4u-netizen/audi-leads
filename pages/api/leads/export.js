@@ -5,6 +5,13 @@ const Settings = require("../../../models/Settings");
 const { requireCompanyMemberOrSuperAdminView } = require("../../../lib/auth");
 const { pickField, prettify } = require("../../../lib/leadFields");
 const { baseLeadFilter, followUpBuckets, hotCandidateFilter, isHotLead } = require("../../../lib/leadQuery");
+const { statusChangesByLead, stageSteps, formatGap, VIA } = require("../../../lib/stageHistory");
+
+// Dates in the export are India time, written the same way on any server.
+function istDateTime(d) {
+  if (!d) return "";
+  return new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
 
 // Lead fields (name, remarks, anything from the public API's freeform
 // payload) aren't fully trusted — they can originate from a public lead
@@ -56,6 +63,21 @@ async function handler(req, res) {
   const maxRemarks = leads.reduce((max, lead) => Math.max(max, (lead.remarks || []).length), 0);
   const remarkHeaders = Array.from({ length: maxRemarks }, (_, i) => `Remark ${i + 1}`);
 
+  // Stage history (lib/stageHistory.js): "Stage 1" is the lead arriving as
+  // New, then one column per stage it was moved to, in order, sized like
+  // the remarks to the lead with the most steps.
+  const changesByLead = await statusChangesByLead(req.session.companyId, leads.map((l) => l._id));
+  const stepsByLead = new Map(leads.map((l) => [String(l._id), stageSteps(l, changesByLead.get(String(l._id)))]));
+  const maxSteps = Math.max(1, ...[...stepsByLead.values()].map((st) => st.length));
+  const stageHeaders = Array.from({ length: maxSteps }, (_, i) => `Stage ${i + 1}`);
+  const stepCell = (st) => {
+    if (!st) return "";
+    const parts = [st.stage, st.unknown ? "date not recorded" : istDateTime(st.at)];
+    if (st.by) parts.push(st.by);
+    if (st.note) parts.push(`reason: ${st.note}`);
+    return parts.filter(Boolean).join(" · ");
+  };
+
   const header = [
     "Created",
     "Model",
@@ -66,6 +88,8 @@ async function handler(req, res) {
     "Agent",
     "Status",
     "Calls Made",
+    "Stage changes",
+    ...stageHeaders,
     ...fieldColumns.map((c) => c.label),
     ...remarkHeaders,
     "Next Follow-up",
@@ -91,6 +115,8 @@ async function handler(req, res) {
       lead.assignedTo?.name || "Unassigned",
       lead.status || "New",
       (lead.calls || []).length,
+      (changesByLead.get(String(lead._id)) || []).length,
+      ...stageHeaders.map((_, i) => stepCell(stepsByLead.get(String(lead._id))[i])),
       ...fieldColumns.map((c) => prettify(pickField(lead.data, c.patterns))),
       ...remarkCells,
       nextFollowUp,
@@ -108,13 +134,43 @@ async function handler(req, res) {
     { wch: 18 }, // Agent
     { wch: 18 }, // Status
     { wch: 11 }, // Calls Made
+    { wch: 13 }, // Stage changes
+    ...stageHeaders.map(() => ({ wch: 38 })),
     ...fieldColumns.map(() => ({ wch: 20 })),
     ...remarkHeaders.map(() => ({ wch: 30 })),
     { wch: 14 }, // Next Follow-up
   ];
 
+  // Second sheet: one row per stage change, for sorting and pivoting.
+  const historyRows = [["Lead", "Phone", "Agent", "Step", "From", "To", "Changed at", "Changed by", "How", "Reason / note", "Time since previous stage"]];
+  for (const lead of leads) {
+    const steps = stepsByLead.get(String(lead._id));
+    for (let i = 1; i < steps.length; i++) {
+      const st = steps[i];
+      const prev = steps[i - 1];
+      historyRows.push(
+        [
+          lead.name || "",
+          lead.phone || "",
+          lead.assignedTo?.name || "Unassigned",
+          i + 1,
+          prev.stage,
+          st.stage,
+          st.unknown ? "date not recorded" : istDateTime(st.at),
+          st.by,
+          VIA[st.via] || "",
+          st.note,
+          st.at && prev.at ? formatGap(new Date(st.at) - new Date(prev.at)) : "",
+        ].map(sanitizeCell)
+      );
+    }
+  }
+  const historySheet = XLSX.utils.aoa_to_sheet(historyRows);
+  historySheet["!cols"] = [{ wch: 22 }, { wch: 14 }, { wch: 16 }, { wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 14 }, { wch: 16 }, { wch: 30 }, { wch: 14 }];
+
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, "Leads");
+  XLSX.utils.book_append_sheet(workbook, historySheet, "Stage history");
   const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
 
   const filename = `leads-export-${new Date().toISOString().slice(0, 10)}.xlsx`;
