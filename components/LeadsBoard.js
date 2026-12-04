@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useToast } from "./ToastProvider";
+import { useStageReason } from "./StageReasonDialog";
 import { apiFetch } from "../lib/apiFetch";
 import { LEAD_STATUSES, statusColor } from "../lib/leadFields";
 
@@ -21,6 +22,8 @@ export default function LeadsBoard({ leads, statuses, readOnly, manageCompanyId,
   const [dragId, setDragId] = useState(null);
   const [overColumn, setOverColumn] = useState(null);
   const [moving, setMoving] = useState(null);
+  // Lost / moving back needs a reason (lib/stageRules.js)
+  const [reasonDialog, askReason] = useStageReason();
   // remote mode: { [status]: { leads, total, limit, loading } }
   const [remote, setRemote] = useState({});
 
@@ -53,7 +56,7 @@ export default function LeadsBoard({ leads, statuses, readOnly, manageCompanyId,
   const allColumns = Object.keys(byStatus);
   const findLead = (id) => allColumns.flatMap((s) => byStatus[s].leads).find((l) => l._id === id);
 
-  async function moveTo(leadId, status) {
+  async function moveTo(leadId, status, note) {
     const lead = findLead(leadId);
     const from = lead?.status || "New";
     if (!lead || from === status) return;
@@ -64,9 +67,18 @@ export default function LeadsBoard({ leads, statuses, readOnly, manageCompanyId,
       const res = await apiFetch(url, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, via: "board", ...(note ? { note } : {}) }),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Couldn't change the status");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        // Lost / moving back: ask why, then try again with the reason
+        if (err.code === "reason_required" && !note) {
+          const reason = await askReason({ name: lead.name, from, to: status, kind: err.kind });
+          if (reason) return await moveTo(leadId, status, reason);
+          return;
+        }
+        throw new Error(err.error || "Couldn't change the status");
+      }
       const data = await res.json();
       if (loadColumn) {
         // move the card between the two columns right away, totals included
@@ -88,6 +100,7 @@ export default function LeadsBoard({ leads, statuses, readOnly, manageCompanyId,
 
   return (
     <div className="flex gap-3 overflow-x-auto px-5 pb-5 pt-1 snap-x" role="list" aria-label="Leads by status">
+      {reasonDialog}
       {allColumns.map((status) => {
         const { text } = statusColor(status);
         const col = byStatus[status];

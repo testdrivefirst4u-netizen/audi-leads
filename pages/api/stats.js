@@ -3,6 +3,7 @@ const connectDB = require("../../lib/db");
 const Lead = require("../../models/Lead");
 const Settings = require("../../models/Settings");
 const Agent = require("../../models/Agent");
+const LeadEvent = require("../../models/LeadEvent");
 const { requireCompanyMemberOrSuperAdminView } = require("../../lib/auth");
 const { pickField, FIELD_MATCHERS, isUrgentTimeline, normalizeShowroom, effectiveStatuses } = require("../../lib/leadFields");
 const { withCache } = require("../../lib/serverCache");
@@ -106,6 +107,90 @@ async function monthlyHistory(baseFilter) {
     months.push({ month, count: byMonth[month]?.count || 0, qualified: byMonth[month]?.qualified || 0 });
   }
   return months;
+}
+
+const SPEED_DAYS = 30;
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+};
+
+// Speed and time in stage, last SPEED_DAYS days (stage history, LeadEvent):
+//  - first response: from the enquiry arriving to its first call or first
+//    stage move, whichever came first — overall and per telecaller, with
+//    how many of those leads are still waiting;
+//  - time in stage: how long leads stayed in each stage before moving on
+//    (median of completed stays).
+async function speedAndStages(baseFilter) {
+  const since = new Date(Date.now() - SPEED_DAYS * 864e5);
+  const leads = await Lead.find({ ...baseFilter, sheetCreatedAt: { $gte: since } })
+    .select("sheetCreatedAt assignedTo calls.calledAt")
+    .lean();
+  const ids = leads.map((l) => l._id);
+  const companyId = aggregateMatch({ companyId: baseFilter.companyId }).companyId;
+  const firstMoves = ids.length
+    ? await LeadEvent.aggregate([
+        { $match: { companyId, type: "status", leadId: { $in: ids } } },
+        { $group: { _id: "$leadId", at: { $min: "$createdAt" } } },
+      ])
+    : [];
+  const firstMoveAt = new Map(firstMoves.map((m) => [String(m._id), m.at]));
+
+  const byAgent = new Map();
+  const all = [];
+  let waiting = 0;
+  for (const l of leads) {
+    const callAt = (l.calls || []).map((c) => new Date(c.calledAt).getTime()).filter(Boolean);
+    const moveAt = firstMoveAt.get(String(l._id));
+    const touches = [...callAt, ...(moveAt ? [new Date(moveAt).getTime()] : [])];
+    const key = l.assignedTo ? String(l.assignedTo) : "";
+    if (!byAgent.has(key)) byAgent.set(key, { times: [], waiting: 0, leads: 0 });
+    const a = byAgent.get(key);
+    a.leads += 1;
+    if (!touches.length) {
+      a.waiting += 1;
+      waiting += 1;
+      continue;
+    }
+    const ms = Math.min(...touches) - new Date(l.sheetCreatedAt).getTime();
+    if (ms >= 0) {
+      a.times.push(ms);
+      all.push(ms);
+    }
+  }
+  const agentIds = [...byAgent.keys()].filter(Boolean);
+  const agents = agentIds.length ? await Agent.find({ _id: { $in: agentIds } }).select("name").lean() : [];
+  const names = Object.fromEntries(agents.map((a) => [String(a._id), a.name]));
+  const perAgent = [...byAgent.entries()]
+    .map(([id, a]) => ({ name: id ? names[id] || "Former agent" : "Unassigned", leads: a.leads, touched: a.times.length, waiting: a.waiting, medianMs: median(a.times) }))
+    .sort((x, y) => (x.medianMs ?? Infinity) - (y.medianMs ?? Infinity));
+
+  // time in stage: consecutive status changes of the same lead
+  const scope = await eventScope(baseFilter, companyId);
+  const events = await LeadEvent.find({ ...scope, type: "status", createdAt: { $gte: since } })
+    .sort({ leadId: 1, createdAt: 1 })
+    .select("leadId to createdAt")
+    .lean();
+  const stays = {};
+  for (let i = 0; i < events.length - 1; i++) {
+    const a = events[i];
+    const b = events[i + 1];
+    if (String(a.leadId) !== String(b.leadId)) continue;
+    (stays[a.to] ||= []).push(new Date(b.createdAt) - new Date(a.createdAt));
+  }
+  const stages = Object.entries(stays).map(([stage, xs]) => ({ stage, medianMs: median(xs), moves: xs.length }));
+
+  return { days: SPEED_DAYS, leads: leads.length, touched: all.length, waiting, medianMs: median(all), perAgent, stages };
+}
+
+// The LeadEvent filter for a stats scope: the company, and for an agent
+// only events on their own leads.
+async function eventScope(baseFilter, companyId) {
+  if (!baseFilter.assignedTo) return { companyId };
+  const own = await Lead.find(baseFilter).select("_id").lean();
+  return { companyId, leadId: { $in: own.map((l) => l._id) } };
 }
 
 // This week's new leads (Monday onwards, India time), newest first.
@@ -310,12 +395,13 @@ async function computeStats(req) {
   }
 
   const historyKey = `stats-history:${req.session.companyId}:${req.session.role}:${req.session.agentId || ""}`;
-  const [monthly, weekLeads, untouched, untouchedWaiting] = await Promise.all([
+  const [monthly, weekLeads, untouched, untouchedWaiting, speed] = await Promise.all([
     withCache(historyKey, HISTORY_CACHE_MS, () => monthlyHistory(baseFilter)),
     newThisWeek(baseFilter),
     // leads nobody has called or noted yet (all time), and those waiting 2h+
     Lead.countDocuments({ ...baseFilter, ...untouchedFilter() }),
     Lead.countDocuments({ ...baseFilter, ...untouchedFilter(), sheetCreatedAt: { $lt: new Date(Date.now() - UNTOUCHED_ALERT_MS) } }),
+    withCache(`stats-speed:${req.session.companyId}:${req.session.role}:${req.session.agentId || ""}`, HISTORY_CACHE_MS, () => speedAndStages(baseFilter)),
   ]);
 
   return {
@@ -323,6 +409,7 @@ async function computeStats(req) {
     monthly,
     untouched,
     untouchedWaiting,
+    speed,
     qsl: monthly.slice(-QSL_MONTHS),
     newThisWeek: weekLeads,
     lostBySource: toSortedArray(lostSourceCounts),

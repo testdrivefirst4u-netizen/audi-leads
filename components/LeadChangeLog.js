@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/apiFetch";
 
 function describe(e) {
-  if (e.type === "status") return <>Status <strong>{e.from}</strong> → <strong>{e.to}</strong></>;
+  if (e.type === "status") return <>Status <strong>{e.from}</strong> → <strong>{e.to}</strong>{e.note ? <> · {e.note}</> : null}</>;
   if (e.type === "assigned") return <>Reassigned <strong>{e.from}</strong> → <strong>{e.to}</strong></>;
   if (e.type === "edited") return <>Edited {e.to || "details"}</>;
   if (e.type === "created") return <>Added by hand{e.to ? ` · ${e.to}` : ""}</>;

@@ -12,6 +12,8 @@ import { telHref, waHref } from "../lib/phone";
 import CallOutcome from "./CallOutcome";
 import LeadQuickMessages from "./LeadQuickMessages";
 import LeadChangeLog from "./LeadChangeLog";
+import StageHistory from "./StageHistory";
+import { useStageReason } from "./StageReasonDialog";
 
 function formatDate(d) {
   if (!d) return "-";
@@ -203,6 +205,8 @@ export default function LeadDetailModal({
     }
   }
   const [savingStatus, setSavingStatus] = useState(false);
+  // Lost / moving back needs a reason (lib/stageRules.js), asked here
+  const [reasonDialog, askReason] = useStageReason();
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -332,15 +336,24 @@ export default function LeadDetailModal({
     }
   }
 
-  async function changeStatus(newStatus) {
+  async function changeStatus(newStatus, note) {
     setSavingStatus(true);
     try {
       const res = await apiFetch(leadUrl("/status"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: newStatus, ...(note ? { note } : {}) }),
       });
-      if (!res.ok) throw new Error((await res.json()).error || "Failed to update status");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        // Lost / moving back: ask why, then try again with the reason
+        if (err.code === "reason_required" && !note) {
+          const reason = await askReason({ name: lead.name, from: lead.status || "New", to: newStatus, kind: err.kind });
+          if (reason) return await changeStatus(newStatus, reason);
+          return;
+        }
+        throw new Error(err.error || "Failed to update status");
+      }
       const data = await res.json();
       onUpdated(data.lead);
       toast(`Status changed to ${newStatus}${clearedSuffix(data.followUpsCleared)}`);
@@ -526,6 +539,7 @@ export default function LeadDetailModal({
           </div>
         </div>
 
+        {reasonDialog}
         {callPrompt && <CallOutcome leadName={lead.name} saving={savingCall} onSave={saveCallOutcome} onSkip={() => setCallPrompt(false)} />}
         {!readOnly && lead.phone && <LeadQuickMessages lead={lead} />}
 
@@ -595,6 +609,9 @@ export default function LeadDetailModal({
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
             {/* Main column — reference info, scrolls normally with the modal body */}
             <div className="min-w-0">
+              <Section title="Stage history" meta="every stage, in order">
+                <StageHistory leadId={lead._id} companyId={manageCompanyId} refreshKey={`${lead.status || "New"}|${(lead.calls || []).length}`} />
+              </Section>
               <Section title="Bucket">
                 {lead.bucketLocked ? (
                   <div className="flex flex-col gap-1">

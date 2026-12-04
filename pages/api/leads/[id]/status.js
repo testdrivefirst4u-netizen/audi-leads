@@ -7,14 +7,19 @@ const { completeDueFollowUps } = require("../../../../lib/followUps");
 const { invalidate } = require("../../../../lib/serverCache");
 const { effectiveStatuses } = require("../../../../lib/leadFields");
 const { sendStatusCallback } = require("../../../../lib/statusCallback");
-const { recordLeadEvent } = require("../../../../lib/leadEvents");
-const capi = require("../../../../lib/meta/capi");
+const { changeLeadStatus } = require("../../../../lib/leadStatus");
+const { reasonNeeded } = require("../../../../lib/stageRules");
 
+// PATCH { status, note?, via? } — the status dropdown and the Leads board.
+// The change and its stage-history entry are saved together
+// (lib/leadStatus.js). Marking a lead Lost, or moving it back to an earlier
+// stage, needs a reason (`note`, lib/stageRules.js): without one the
+// request is refused with code "reason_required".
 async function handler(req, res) {
   if (req.method !== "PATCH") return res.status(405).json({ error: "Method not allowed" });
 
   const { id } = req.query;
-  const { status } = req.body || {};
+  const { status, note = "", via } = req.body || {};
 
   await connectDB();
 
@@ -28,15 +33,25 @@ async function handler(req, res) {
   }
 
   const filter = leadOwnershipFilter(req.session, id);
+  const current = await Lead.findOne(filter).select("status").lean();
+  if (!current) return res.status(404).json({ error: "Lead not found" });
+  const kind = reasonNeeded(validStatuses, current.status || "New", status);
+  if (kind && !String(note).trim()) {
+    return res.status(400).json({ error: kind === "lost" ? "Add a reason for marking this lead Lost." : "Add a reason for moving this lead back.", code: "reason_required", kind });
+  }
 
   // Same reasoning as remarks.js/calls.js/followups — changing status is the
   // admin/agent actively working this lead, so any follow-up already due
   // (overdue or due today) is resolved by it.
   const followUpsCleared = await completeDueFollowUps(Lead, filter);
 
-  const previousLead = await Lead.findOne(filter).select("status").lean();
-  const lead = await Lead.findOneAndUpdate(filter, { status }, { new: true });
-  if (!lead) return res.status(404).json({ error: "Lead not found" });
+  let result;
+  try {
+    result = await changeLeadStatus(req, { filter, to: status, via: via === "board" ? "board" : "manual", note });
+  } catch (err) {
+    return res.status(409).json({ error: err.message });
+  }
+  if (!result) return res.status(404).json({ error: "Lead not found" });
 
   if (followUpsCleared > 0) invalidate(`followup-tabs:${req.session.companyId}`);
 
@@ -46,21 +61,13 @@ async function handler(req, res) {
   // CALLBACK_TIMEOUT_MS inside sendStatusCallback (4s) and never throws — a
   // dead/slow partner endpoint shows up in that key's delivery logs, not as
   // a failure of the status change itself, which has already been saved.
-  if ((previousLead?.status || "New") !== status) await recordLeadEvent(req, { lead, type: "status", from: previousLead?.status || "New", to: status });
-
   try {
-    await sendStatusCallback(lead, status, previousLead?.status);
+    await sendStatusCallback(result.lead, status, result.from);
   } catch (err) {
     console.error("Status callback dispatch failed:", err);
   }
 
-  // Meta Conversions API: a Meta lead reaching one of the company's chosen
-  // stages is reported to its dataset (lib/meta/capi.js). Awaited for the
-  // same reason as above, bounded to 5s, never throws; a failed send is
-  // retried by the cron sync.
-  if ((previousLead?.status || "New") !== status) await capi.sendStatusChange(lead, status);
-
-  res.status(200).json({ lead, followUpsCleared });
+  res.status(200).json({ lead: result.lead, followUpsCleared });
 }
 
 export default requireCompanyMemberOrSuperAdmin(handler);

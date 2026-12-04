@@ -6,9 +6,8 @@ const { completeDueFollowUps } = require("../../../../lib/followUps");
 const { invalidate } = require("../../../../lib/serverCache");
 const Settings = require("../../../../models/Settings");
 const { effectiveStatuses } = require("../../../../lib/leadFields");
-const { recordLeadEvent } = require("../../../../lib/leadEvents");
 const { sendStatusCallback } = require("../../../../lib/statusCallback");
-const capi = require("../../../../lib/meta/capi");
+const { changeLeadStatus } = require("../../../../lib/leadStatus");
 
 // A call that got through moves a lead that's still New on, so a worked lead
 // never sits as "New" (and reads as untouched) just because nobody also
@@ -39,28 +38,28 @@ async function handler(req, res) {
 
   if (followUpsCleared > 0) invalidate(`followup-tabs:${req.session.companyId}`);
 
-  let statusChangedTo = null;
   const next = STATUS_AFTER_CALL[outcome];
   if (next && (lead.status || "New") === "New") {
     const settings = await Settings.findOne({ companyId: req.session.companyId }).select("statusOptions").lean();
     if (effectiveStatuses(settings?.statusOptions).includes(next)) {
-      const moved = await Lead.findOneAndUpdate({ ...filter, status: { $in: ["New", null] } }, { status: next }, { new: true });
-      if (moved) {
-        statusChangedTo = next;
-        // same follow-ons as a status change on pages/api/leads/[id]/status.js
-        await recordLeadEvent(req, { lead: moved, type: "status", from: "New", to: next });
+      // saved with its stage-history entry (lib/leadStatus.js); the call is
+      // already logged, so a failed stage move only skips the auto-move
+      const moved = await changeLeadStatus(req, { filter, to: next, via: "call", note: `Call: ${outcome}`, onlyFrom: ["New"] }).catch((err) => {
+        console.error("Auto stage move after call failed:", err.message);
+        return null;
+      });
+      if (moved?.changed) {
         try {
-          await sendStatusCallback(moved, next, "New");
+          await sendStatusCallback(moved.lead, next, "New");
         } catch (err) {
           console.error("Status callback dispatch failed:", err);
         }
-        await capi.sendStatusChange(moved, next);
-        return res.status(200).json({ lead: moved, followUpsCleared, statusChangedTo });
+        return res.status(200).json({ lead: moved.lead, followUpsCleared, statusChangedTo: next });
       }
     }
   }
 
-  res.status(200).json({ lead, followUpsCleared, statusChangedTo });
+  res.status(200).json({ lead, followUpsCleared, statusChangedTo: null });
 }
 
 export default requireCompanyMemberOrSuperAdmin(handler);

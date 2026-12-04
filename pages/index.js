@@ -20,6 +20,7 @@ import FunnelChart from "../components/dashboard/FunnelChart";
 import RecordTable from "../components/dashboard/RecordTable";
 import NewThisWeek from "../components/dashboard/NewThisWeek";
 import QslCompare from "../components/dashboard/QslCompare";
+import SpeedPanel from "../components/dashboard/SpeedPanel";
 import { statusChartColor } from "../lib/leadFields";
 import { UsersIcon, FireIcon, BellIcon, CalendarIcon, CarIcon, ReportIcon } from "../components/icons";
 import { getSessionFromCookieHeader } from "../lib/auth";
@@ -205,6 +206,10 @@ export default function Dashboard({ username, role, companyName, companyLogoUrl,
           </header>
           <div className="dash2-panel-body">{chart(<ColumnChart data={bookingBars} color="#7ea8ff" slantLabels={bookingBars.length > 5} yLabel="Record count" emptyText="No bookings in this period." />, 220)}</div>
         </section>
+
+        <Panel title="Speed & time in stage" note="Last 30 days · from each lead's stage history" span={12}>
+          {chart(<SpeedPanel speed={stats?.speed} statuses={(stats?.pipeline || []).map((p) => p.label)} />, 200)}
+        </Panel>
 
         <Panel title={month ? `Leads per day · ${period}` : "Leads per day · last 30 days"} span={8}>
           {chart(<LeadsTrendChart trend={stats?.trend} />, 240)}

@@ -15,6 +15,10 @@ const LeadEventSchema = new mongoose.Schema(
     to: { type: String, default: "" },
     by: { type: String, default: "" }, // username
     role: { type: String, default: "" },
+    // status changes: how it was made ("manual" dropdown, "board" drag,
+    // "call" outcome) and the reason / call outcome (lib/leadStatus.js)
+    via: { type: String, default: "" },
+    note: { type: String, default: "" },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
