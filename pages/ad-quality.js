@@ -3,7 +3,6 @@ import Skeleton from "react-loading-skeleton";
 import Layout from "../components/Layout";
 import CompanySwitcher from "../components/CompanySwitcher";
 import { getSessionFromCookieHeader } from "../lib/auth";
-import { getCompanyBranding } from "../lib/companyBranding";
 import { apiFetch } from "../lib/apiFetch";
 
 // Ad quality: which campaigns, ad sets and ads bring leads that get somewhere
@@ -11,13 +10,12 @@ import { apiFetch } from "../lib/apiFetch";
 // follow buyers, not form fills. Rates are of the leads already worked
 // (called, remarked or moved on): a lead nobody has called yet says nothing
 // about its ad. Data from /api/reports/ad-quality.
+// Super admin only: company admins and agents are sent to their dashboard.
 export async function getServerSideProps(context) {
   const session = getSessionFromCookieHeader(context.req.headers.cookie);
   if (!session) return { redirect: { destination: "/login", permanent: false } };
-  if (session.role === "agent") return { redirect: { destination: "/", permanent: false } };
-  if (session.role === "super_admin") return { props: { username: session.username, role: "super_admin" } };
-  const branding = await getCompanyBranding(session.companyId);
-  return { props: { username: session.username, role: session.role || "admin", ...branding } };
+  if (session.role !== "super_admin") return { redirect: { destination: "/", permanent: false } };
+  return { props: { username: session.username, role: "super_admin" } };
 }
 
 const LEVELS = [

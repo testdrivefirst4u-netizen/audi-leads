@@ -1,14 +1,15 @@
 const mongoose = require("mongoose");
 const connectDB = require("../../../lib/db");
 const Lead = require("../../../models/Lead");
-const { requireCompanyMemberOrSuperAdminView } = require("../../../lib/auth");
+const { requireSuperAdminForCompany } = require("../../../lib/auth");
 
 // Ad quality (pages/ad-quality.js): for each campaign, ad set or ad, how many
 // leads it brought and how far they got — worked, qualified, test drive,
 // booked, lost — so budget can follow the ads that bring buyers, not just
 // form fills. Leads carry their campaign / ad set / ad from the Meta webhook
 // (top-level fields) or a Meta export sheet (data.campaign_name etc.).
-//   GET ?level=campaign|adset|ad&from=YYYY-MM-DD&to=YYYY-MM-DD
+//   GET ?companyId=…&level=campaign|adset|ad&from=YYYY-MM-DD&to=YYYY-MM-DD
+// Super admin only.
 const LEVELS = {
   campaign: ["$campaign", "$data.campaign_name"],
   adset: ["$adSet", "$data.adset_name"],
@@ -37,7 +38,6 @@ async function handler(req, res) {
 
   // aggregate() doesn't cast like find(): ObjectIds by hand
   const match = { companyId: new mongoose.Types.ObjectId(String(req.session.companyId)) };
-  if (req.session.role === "agent" && req.session.agentId) match.assignedTo = new mongoose.Types.ObjectId(String(req.session.agentId));
   if (/^\d{4}-\d{2}-\d{2}$/.test(from) || /^\d{4}-\d{2}-\d{2}$/.test(to)) {
     match.sheetCreatedAt = {};
     if (/^\d{4}-\d{2}-\d{2}$/.test(from)) match.sheetCreatedAt.$gte = new Date(`${from}T00:00:00+05:30`);
@@ -80,4 +80,4 @@ async function handler(req, res) {
   });
 }
 
-export default requireCompanyMemberOrSuperAdminView(handler);
+export default requireSuperAdminForCompany(handler);
